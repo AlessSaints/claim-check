@@ -40,3 +40,8 @@ The main metric is **"answered when it should not have"**. Unit tests use a fake
 The design ideas (check before answering, hand off when unsure, trace each step) come from the author's earlier work
 on Saints. The code and data in this repository were written for this hackathon; no code, data or prompts were copied
 from Saints. The code was written with an AI coding assistant (Claude Code).
+
+## About the author
+Aless Saints, computer engineering student at ISCTE-IUL. Builder of Saints, a beauty and body-art marketplace
+([App Store](https://apps.apple.com/pt/app/saints-beleza-body-art/id6776088749), [Google Play](https://play.google.com/store/apps/details?id=com.getsaints.app)).
+Portfolio: https://portfolio.getsaints.com
