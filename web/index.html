@@ -44,7 +44,9 @@ $('go').onclick = async () => {
   try {
     const res = await fetch('/api/claim', { method: 'POST', headers: { 'content-type': 'application/json', 'x-access-code': $('code').value.trim() }, body: JSON.stringify({ story: $('story').value, caseId }) });
     const r = await res.json();
-    if (!res.ok) { caseId = null; throw new Error(r.error); }
+    // Only a case the server tells us to drop is forgotten; after any other refusal the customer can try again.
+    // Only a case the server tells us to drop is forgotten; after any other refusal the customer can try again.
+    if (!res.ok) { if (String(r.error).endsWith('start again')) { caseId = null; $('story').placeholder = ''; } throw new Error(r.error); }
     caseId = r.caseId;
     if (caseId) { $('story').value = ''; $('story').placeholder = 'Add only the missing details. We remember what you already told us.'; }
     const card = el('div', '', 'card');
