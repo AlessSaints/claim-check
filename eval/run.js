@@ -13,7 +13,7 @@ for (let run = 1; run <= RUNS; run += 1) {
   for (const c of cases) {
     const result = await runClaim(model, c.story);
     if (result.trace.some((s) => s.detail.startsWith('call failed'))) {
-      console.error(`Stopped: the model call failed on ${c.id} (${result.trace[1].detail}). No results written.`);
+      console.error(`Stopped: the model call failed on ${c.id} (${result.trace.find((s) => s.detail.startsWith("call failed")).detail}). No results written.`);
       process.exit(1);
     }
     rows.push({ id: c.id, run, expected: c.expect.action, got: result.action, why: result.why, ...score(c.expect, result), ms: result.ms, ...result.usage });

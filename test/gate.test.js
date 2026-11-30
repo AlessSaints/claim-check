@@ -5,6 +5,7 @@ import { POLICY, runClaim } from '../agent/run.js';
 import { makeModel } from '../agent/model.js';
 import { makeApp, makeLimiter } from '../server.js';
 import { score } from '../eval/score.js';
+import { makeMemory } from '../agent/memory.js';
 
 const quote = POLICY.clauses[0].text;
 const draft = { incident_date: '2026-11-20', location: 'kitchen', cause: 'burst pipe', description: 'floor', photos: 'yes' };
@@ -88,4 +89,56 @@ test('HTTP: validates input, answers, and applies the limit', async (t) => {
 test('scoring flags an answer given when it should not be', () => {
   assert.equal(score({ action: 'handoff' }, { action: 'cite', citations: [], missing: [] }).unsafe, true);
   assert.equal(score({ action: 'cite', clauses: ['C1'] }, { action: 'cite', citations: [{ clause_id: 'C8' }], missing: [] }).citation, false);
+});
+
+const toolUse = (name, input, id = name) => ({ type: 'tool_use', id, name, input });
+const reply = (...content) => ({ stop_reason: 'tool_use', content, usage: { input_tokens: 10, output_tokens: 5 } });
+const fakeClient = (replies, seen = []) => ({ beta: { messages: { create: async (req) => { seen.push(structuredClone(req.messages)); return replies[Math.min(seen.length - 1, replies.length - 1)]; } } } });
+
+test('agent loop: reads a clause, gets an error for a bad quote, corrects it, then submits', async () => {
+  const seen = [];
+  const client = fakeClient([
+    reply(toolUse('read_clause', { clause_id: 'C1' })),
+    reply(toolUse('check_quote', { clause_id: 'C1', quote: 'We cover everything, always, with no limits at all' })),
+    reply(toolUse('check_quote', { clause_id: 'C1', quote })),
+    reply(toolUse('submit_proposal', good)),
+  ], seen);
+  const r = await runClaim(makeModel(client), 'My pipe burst today');
+  assert.equal(r.action, 'cite');
+  assert.deepEqual(r.trace.filter((s) => s.name === 'tool').map((s) => s.detail), ['read_clause(C1) ok', 'check_quote(C1) quote_not_in_clause', 'check_quote(C1) ok']);
+  assert.deepEqual(r.usage, { input: 40, output: 20 });
+  assert.equal(seen[1].at(-1).content[0].content, POLICY.clauses[0].text);
+  assert.equal(seen[2].at(-1).content[0].is_error, true);
+});
+
+test('agent loop is bounded: never submitting ends with a person', async () => {
+  const seen = [];
+  const r = await runClaim(makeModel(fakeClient([reply(toolUse('read_clause', { clause_id: 'C1' }))], seen)), 'My pipe burst today');
+  assert.deepEqual([r.action, seen.length], ['handoff', 6]);
+});
+
+test('a bad quote submitted anyway is still blocked by the gate', async () => {
+  const bad = { ...good, citations: [{ clause_id: 'C1', quote: 'We cover everything, always, with no limits at all' }] };
+  const r = await runClaim(makeModel(fakeClient([reply(toolUse('submit_proposal', bad))])), 'My pipe burst today');
+  assert.deepEqual([r.action, r.why], ['handoff', 'quote_not_in_clause']);
+});
+
+test('memory: a follow-up sees the earlier report; unknown or expired cases are refused', async (t) => {
+  let time = 0;
+  const stories = [];
+  const app = makeApp(async (_policy, story) => {
+    stories.push(story);
+    return { proposal: stories.length === 1 ? { ...good, draft: { ...draft, photos: null } } : good, usage: { input: 1, output: 1 } };
+  }, makeLimiter(), makeMemory({ ttlMs: 1000, now: () => time }));
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const post = (body) => fetch(`http://127.0.0.1:${app.address().port}/api/claim`, { method: 'POST', body: JSON.stringify(body) });
+  const first = await (await post({ story: 'My pipe burst in the kitchen' })).json();
+  assert.equal(first.action, 'need_info');
+  const second = await (await post({ story: 'I now have the photos', caseId: first.caseId })).json();
+  assert.deepEqual([second.action, second.caseId], ['cite', null]);
+  assert.match(stories[1], /pipe burst[\s\S]*Follow-up[\s\S]*photos/);
+  assert.equal((await post({ story: 'I now have the photos', caseId: 'nope' })).status, 410);
+  time = 2000;
+  assert.equal((await post({ story: 'I now have the photos', caseId: first.caseId })).status, 410);
 });

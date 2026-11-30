@@ -14,7 +14,7 @@ export async function runClaim(model, story, policy = POLICY) {
   let proposal = null;
   let usage = { input: 0, output: 0 };
   try {
-    const answer = await model(policy, story);
+    const answer = await model(policy, story, step);
     ({ proposal, usage } = answer);
     step('model', proposal ? `proposed "${proposal.action}" with ${proposal.citations?.length ?? 0} citation(s)` : 'no usable answer');
   } catch (error) {

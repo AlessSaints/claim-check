@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { MODEL, makeModel } from './agent/model.js';
 import { MAX_STORY, POLICY, runClaim } from './agent/run.js';
+import { makeMemory } from './agent/memory.js';
 
 const page = readFileSync(new URL('./web/index.html', import.meta.url));
 const cases = JSON.parse(readFileSync(new URL('./data/cases.json', import.meta.url), 'utf8'));
@@ -45,15 +46,16 @@ async function readBody(req, max = 10_000) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function makeApp(model, allow = makeLimiter()) {
+export function makeApp(model, allow = makeLimiter(), memory = makeMemory()) {
   return createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/') return send(res, 200, page, 'text/html; charset=utf-8');
     if (req.method === 'GET' && req.url === '/api/demo') return send(res, 200, { policy: POLICY, examples: cases.map(({ id, story }) => ({ id, story })) });
     if (req.method !== 'POST' || req.url !== '/api/claim') return send(res, 404, { error: 'not_found' });
 
     let story;
+    let caseId;
     try {
-      story = JSON.parse(await readBody(req))?.story;
+      ({ story, caseId } = JSON.parse(await readBody(req)) ?? {});
     } catch {
       return send(res, 400, { error: 'bad_request' });
     }
@@ -62,8 +64,15 @@ export function makeApp(model, allow = makeLimiter()) {
     }
     // Behind a proxy, the last x-forwarded-for entry is the one the proxy added.
     const address = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim() || req.socket.remoteAddress;
+    const earlier = typeof caseId === 'string' ? memory.read(caseId) : undefined;
+    if (caseId && earlier === undefined) return send(res, 410, { error: 'this case expired, start again' });
+    const full = earlier ? `${earlier}\nFollow-up from the customer: ${story.trim()}` : story.trim();
+    if (full.length > MAX_STORY) return send(res, 400, { error: 'this case is too long, start again' });
     if (!allow(address)) return send(res, 429, { error: 'demo limit reached, try again tomorrow' });
-    return send(res, 200, await runClaim(model, story.trim()));
+    const result = await runClaim(model, full);
+    // Only an incomplete case is remembered.
+    const next = result.action === 'need_info' ? memory.save(full, caseId) : null;
+    return send(res, 200, { ...result, caseId: next });
   });
 }
 

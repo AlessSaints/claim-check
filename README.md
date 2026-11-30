@@ -17,14 +17,22 @@ The key is read only on the server. Set a spend limit on it. The app also caps r
 
 ## How it works
 ```
-report -> model (one call, JSON schema) -> deterministic gate -> screen
-                                           |- quote copied from the cited clause?  no -> person
-                                           |- required details present?            no -> ask
-                                           |- unsure, refused, truncated, error?   -> person
+report -> agent loop (max 6 turns) -> deterministic gate -> screen
+            tools: read_clause      |- quote copied from the cited clause?  no -> person
+                   check_quote      |- required details present?            no -> ask, remember the case
+                   submit_proposal  |- unsure, refused, truncated, error?   -> person
 ```
-- The gate can only make the model's proposal more cautious, never less.
+| Infrastructure | Where |
+|---|---|
+| Tools | `read_clause` and `check_quote` (read-only), `submit_proposal` ends the case; strict schemas |
+| Orchestration | bounded, append-only loop in `agent/model.js`; a tool error goes back so the model can correct itself |
+| Memory | `agent/memory.js`: an incomplete case is kept for 30 minutes, so a follow-up only adds what is missing |
+| Retries | the SDK retries transient API errors twice; any remaining failure goes to a person |
+| Logs | every response carries a trace of tool calls and the gate decision (shown on screen, not stored) |
+
+- The model only sees clause titles until it reads a clause.
+- The gate checks every cited quote again and can only make the proposal more cautious.
 - The status message is written in code, not by the model, so it cannot promise cover.
-- Every response carries a step-by-step trace.
 
 ## Evaluation
 The eight cases and their expected results are in `data/cases.json`. `npm run eval` writes `eval/results.md`.
@@ -33,7 +41,7 @@ The main metric is **"answered when it should not have"**. Unit tests use a fake
 ## Limits
 - A verbatim quote proves the text exists, not that the clause is the right one or that the conclusion holds.
 - Claim details are extracted by the model, shown as a draft and not independently verified. "Photos" is only what the report says.
-- One short policy fits in the prompt: no retrieval, database, login or file upload.
+- One short policy, read clause by clause: no search index, database, login or file upload. Memory and rate limits are lost on restart.
 - Eight hand-written cases are a smoke test, not evidence of real-world accuracy. No real user or broker has tried it.
 
 ## Prior work and AI use
