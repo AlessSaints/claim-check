@@ -11,6 +11,7 @@
  select,textarea,button,input{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0}
  button{background:var(--accent);color:var(--bg);border:0;font-weight:600}
  .card{border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
+ .problem{border:3px solid var(--fg)}
  blockquote{margin:6px 0;padding-left:10px;border-left:3px solid var(--accent)}
  small,summary{color:var(--muted)}
 </style>
@@ -39,11 +40,32 @@ fetch('/api/demo').then((r) => r.json()).then(({ policy, examples }) => {
   for (const c of policy.clauses) $('policy').append(el('p', c.id + ' · ' + c.title + ': ' + c.text));
 });
 $('ex').onchange = () => { caseId = null; $('story').value = $('ex').value; $('out').replaceChildren(); };
+/** Says in plain words what stopped the request and what to do next. A symbol and a title, never colour alone. */
+function explain(status, error = '') {
+  if (status === 401) return ['✕ ACCESS DENIED', 'The access code is wrong or missing.', 'Check the code you received, or open the full link from the email. After 20 wrong codes in one minute, the demo pauses for everyone.'];
+  if (error.startsWith('too many wrong codes')) return ['⛔ ACCESS PAUSED', 'Too many wrong codes were tried.', 'Wait one minute, then try again with the right code. Until then, every code is refused.'];
+  if (status === 429) return ['⏸ DEMO LIMIT REACHED', 'The demo limits how many reports it checks, to control cost.', error.includes('budget') ? 'Please try again tomorrow.' : 'Wait one minute and try again. If it is still refused, try tomorrow.'];
+  if (status === 503) return ['✕ DEMO CLOSED', 'The demo is not accepting reports right now.', 'Please contact the person who sent you the link.'];
+  if (error.endsWith('start again')) return ['↻ START AGAIN', 'We can no longer continue this case (it expired or became too long).', 'Write the whole report again in one message.'];
+  if (error.startsWith('story must be')) return ['! CHECK YOUR TEXT', 'Your message must have 10 to 2000 characters.', 'Add a few more words, or shorten it, and try again.'];
+  return ['! SOMETHING WENT WRONG', 'We could not check your report.', 'Wait a few seconds and try again.'];
+}
+function showProblem([title, what, next]) {
+  const card = el('div', '', 'card problem');
+  card.setAttribute('role', 'alert');
+  card.append(el('strong', title), el('p', what), el('p', next));
+  $('out').replaceChildren(card);
+  card.scrollIntoView?.({ block: 'nearest' });
+}
 $('go').onclick = async () => {
   $('go').disabled = true; $('out').replaceChildren(el('p', 'Checking…'));
+  let status;
+  let error;
   try {
     const res = await fetch('/api/claim', { method: 'POST', headers: { 'content-type': 'application/json', 'x-access-code': $('code').value.trim() }, body: JSON.stringify({ story: $('story').value, caseId }) });
+    status = res.status;
     const r = await res.json();
+    error = r.error;
     // Only a case the server tells us to drop is forgotten; after any other refusal the customer can try again.
     // Only a case the server tells us to drop is forgotten; after any other refusal the customer can try again.
     if (!res.ok) { if (String(r.error).endsWith('start again')) { caseId = null; $('story').placeholder = ''; } throw new Error(r.error); }
@@ -59,7 +81,7 @@ $('go').onclick = async () => {
     const d = el('details'); d.append(el('summary', 'Trace · ' + r.ms + ' ms'));
     for (const s of r.trace) d.append(el('div', s.ms + ' ms · ' + s.name + ' · ' + s.detail));
     card.append(d); $('out').replaceChildren(card);
-  } catch (e) { $('out').replaceChildren(el('p', 'Could not check this report: ' + e.message)); }
+  } catch { showProblem(explain(status, error)); }
   $('go').disabled = false;
 };
 </script>
