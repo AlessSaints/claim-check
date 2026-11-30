@@ -5,6 +5,13 @@ import { MODEL, makeModel } from './agent/model.js';
 import { MAX_STORY, POLICY, runClaim } from './agent/run.js';
 import { makeMemory } from './agent/memory.js';
 import { makeBudget } from './agent/budget.js';
+import { accessFromEnv } from './agent/access.js';
+
+const REFUSALS = {
+  locked: [503, 'the demo is closed: no access code is configured'],
+  too_many: [429, 'too many wrong codes, wait a minute'],
+  denied: [401, 'wrong or missing access code'],
+};
 
 const page = readFileSync(new URL('./web/index.html', import.meta.url));
 const cases = JSON.parse(readFileSync(new URL('./data/cases.json', import.meta.url), 'utf8'));
@@ -50,11 +57,15 @@ async function readBody(req, max = 10_000) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function makeApp(model, allow = makeLimiter(), memory = makeMemory(), budget = makeBudget()) {
+export function makeApp(model, allow = makeLimiter(), memory = makeMemory(), budget = makeBudget(), access = () => 'ok') {
   return createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/') return send(res, 200, page, 'text/html; charset=utf-8');
     if (req.method === 'GET' && req.url === '/api/demo') return send(res, 200, { policy: POLICY, examples: cases.map(({ id, story }) => ({ id, story })) });
     if (req.method !== 'POST' || req.url !== '/api/claim') return send(res, 404, { error: 'not_found' });
+
+    // Checked first: without the code nothing else is read, counted or sent to the model.
+    const refusal = REFUSALS[access(req.headers['x-access-code'])];
+    if (refusal) return send(res, refusal[0], { error: refusal[1] });
 
     let story;
     let caseId;
@@ -78,12 +89,16 @@ export function makeApp(model, allow = makeLimiter(), memory = makeMemory(), bud
     budget.finish(result.usage);
     // Only an incomplete case is remembered.
     const next = result.action === 'need_info' ? memory.save(full, caseId) : null;
-    return send(res, 200, { ...result, caseId: next });
+    // The reviewer note and the draft of a handed-over case are for the reviewer, not for the browser.
+    const { reviewer_note: _note, ...visible } = result;
+    if (visible.action === 'handoff') visible.draft = null;
+    return send(res, 200, { ...visible, caseId: next });
   });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!process.env.ANTHROPIC_API_KEY) console.warn('ANTHROPIC_API_KEY is not set: unless another SDK credential exists, every claim goes to a person.');
   const port = Number(process.env.PORT) || 3000;
-  makeApp(makeModel()).listen(port, () => console.log(`Claim Check on :${port} using ${MODEL}`));
+  if (process.env.RENDER && !((process.env.ACCESS_CODE ?? '').length >= 12)) console.warn('ACCESS_CODE is missing or shorter than 12 characters: the demo is closed.');
+  makeApp(makeModel(), makeLimiter(), makeMemory(), makeBudget(), accessFromEnv(process.env)).listen(port, () => console.log(`Claim Check on :${port} using ${MODEL}`));
 }

@@ -32,6 +32,7 @@ Gate (agent/verify.js)       plain code, no model
 | Model output | No | every quote re-checked in code; the gate can only be more cautious |
 | Policy and cases | Yes | files in the repository |
 | API key | Secret | server environment only; never sent to the browser or written to the trace |
+| Access code | Secret, shared with reviewers | server environment; compared in constant time; wrong guesses throttled for the whole app, so heavy guessing can lock everyone out for a minute |
 
 ## Decisions
 | Decision | Alternative | Reason | When to change |
