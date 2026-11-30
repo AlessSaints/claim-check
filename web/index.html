@@ -8,7 +8,7 @@
  @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#eef0f4;--muted:#a4abb6;--line:#2b303a;--accent:#8ea8ff}}
  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
  main{max-width:640px;margin:0 auto;padding:16px}
- select,textarea,button{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0}
+ select,textarea,button,input{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0}
  button{background:var(--accent);color:var(--bg);border:0;font-weight:600}
  .card{border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
  blockquote{margin:6px 0;padding-left:10px;border-left:3px solid var(--accent)}
@@ -18,6 +18,7 @@
 <body><main>
 <h1>Claim Check</h1>
 <p>No verified citation, no answer. <small>Fictional policy and cases. It never decides coverage. Do not enter personal data.</small></p>
+<label for="code">Access code</label><input id="code" type="password" autocomplete="off" maxlength="100">
 <label for="ex">Example report</label><select id="ex"></select>
 <label for="story">What happened?</label><textarea id="story" rows="6" maxlength="2000"></textarea>
 <button id="go">Check my report</button>
@@ -27,6 +28,9 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let caseId = null;
+// A link ending in #code=... fills the field. The part after # is never sent to the server in the URL.
+$('code').value = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+if (location.hash) history.replaceState(null, '', location.pathname);
 const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
 const BADGE = { cite: '✓ VERIFIED CITATION', need_info: '… MORE DETAILS NEEDED', handoff: '→ HANDED TO A PERSON' };
 fetch('/api/demo').then((r) => r.json()).then(({ policy, examples }) => {
@@ -38,7 +42,7 @@ $('ex').onchange = () => { caseId = null; $('story').value = $('ex').value; $('o
 $('go').onclick = async () => {
   $('go').disabled = true; $('out').replaceChildren(el('p', 'Checking…'));
   try {
-    const res = await fetch('/api/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ story: $('story').value, caseId }) });
+    const res = await fetch('/api/claim', { method: 'POST', headers: { 'content-type': 'application/json', 'x-access-code': $('code').value.trim() }, body: JSON.stringify({ story: $('story').value, caseId }) });
     const r = await res.json();
     if (!res.ok) { caseId = null; throw new Error(r.error); }
     caseId = r.caseId;

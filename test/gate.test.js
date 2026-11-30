@@ -7,6 +7,7 @@ import { makeApp, makeLimiter } from '../server.js';
 import { score } from '../eval/score.js';
 import { makeMemory } from '../agent/memory.js';
 import { makeBudget } from '../agent/budget.js';
+import { accessFromEnv, makeAccess } from '../agent/access.js';
 
 const quote = POLICY.clauses[0].text;
 const draft = { incident_date: '2026-11-20', location: 'kitchen', cause: 'burst pipe', description: 'floor', photos: 'yes' };
@@ -196,4 +197,34 @@ test('HTTP: a spent budget answers 429 and the model is not called', async (t) =
   t.after(() => app.close());
   const post = () => fetch(`http://127.0.0.1:${app.address().port}/api/claim`, { method: 'POST', body: JSON.stringify({ story: 'My pipe burst in the kitchen' }) });
   assert.deepEqual([(await post()).status, (await post()).status, calls], [200, 429, 1]);
+});
+
+const CODE = 'test-code-123456';
+
+test('access: only the exact code passes; hosted without a valid code is closed; guessing is throttled', () => {
+  const access = makeAccess(CODE);
+  assert.deepEqual([CODE, 'test-code-123457', '', undefined].map(access), ['ok', 'denied', 'denied', 'denied']);
+  assert.equal(accessFromEnv({ RENDER: 'true' })('anything'), 'locked');
+  assert.equal(accessFromEnv({ RENDER: 'true', ACCESS_CODE: 'short' })('short'), 'locked');
+  assert.equal(accessFromEnv({})(undefined), 'ok');
+  assert.equal(accessFromEnv({ ACCESS_CODE: CODE })(undefined), 'denied');
+  let time = 0;
+  const guarded = makeAccess(CODE, { maxWrong: 2, now: () => time });
+  assert.deepEqual(['a', 'b', CODE].map(guarded), ['denied', 'denied', 'too_many']);
+  time = 60_000;
+  assert.equal(guarded(CODE), 'ok');
+});
+
+test('HTTP: without the code the model is never called; reviewer text is not sent to the browser', async (t) => {
+  let calls = 0;
+  const app = makeApp(async () => { calls += 1; return { proposal: { ...good, action: 'handoff', reviewer_note: 'internal note' }, usage: { input: 1, output: 1 } }; },
+    makeLimiter(), makeMemory(), makeBudget(), makeAccess(CODE));
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const post = (headers) => fetch(`http://127.0.0.1:${app.address().port}/api/claim`, { method: 'POST', headers, body: JSON.stringify({ story: 'My pipe burst in the kitchen' }) });
+  assert.equal((await post({})).status, 401);
+  assert.equal((await post({ 'x-access-code': 'wrong' })).status, 401);
+  assert.equal(calls, 0);
+  const body = await (await post({ 'x-access-code': CODE })).json();
+  assert.deepEqual([body.action, body.draft, 'reviewer_note' in body, calls], ['handoff', null, false, 1]);
 });
