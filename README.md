@@ -13,7 +13,7 @@ ANTHROPIC_API_KEY=... npm start     # http://localhost:3000
 ANTHROPIC_API_KEY=... npm run eval  # 8 cases x 3 runs -> eval/results.md
 ```
 The key is read only on the server. Set a spend limit on it. The app also caps requests per address and per day (in memory).
-`MODEL` overrides the default `claude-opus-5-5`; `RUNS`, `PORT` and `DAILY_LIMIT` (default 40) are optional.
+`MODEL` overrides the default `claude-opus-5-5`; `RUNS`, `PORT`, `DAILY_LIMIT` (default 40) and `DAILY_BUDGET_USD` (default 1.5) are optional.
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, trust boundaries and failure handling.
 
 ## How it works

@@ -57,7 +57,9 @@ Gate (agent/verify.js)       plain code, no model
 ## Complexity and cost
 Looking up a clause is O(c) for c clauses (8 here); checking a quote is linear in the clause length; memory and
 rate-limit lookups are O(1). Cost is dominated by model turns, bounded at 6 per report, plus the SDK's transport
-retries. `DAILY_LIMIT` (default 40) caps demo reports per day, per running instance. It is not a spend limit: set one on the account.
+retries. Per running instance, the demo is capped at 6 reports a minute, `DAILY_LIMIT` (default 40) reports a day and an
+estimated `DAILY_BUDGET_USD` (default 1.5, list prices) of model spend. All three reset on restart, so they are not a
+hard spend limit: set one on the account and keep automatic top-up off.
 
 ## Not built (on purpose)
 Login, database, file upload and OCR, real policies or personal data, payments, a reviewer inbox for handed-over cases

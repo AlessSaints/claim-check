@@ -6,6 +6,7 @@ import { makeModel } from '../agent/model.js';
 import { makeApp, makeLimiter } from '../server.js';
 import { score } from '../eval/score.js';
 import { makeMemory } from '../agent/memory.js';
+import { makeBudget } from '../agent/budget.js';
 
 const quote = POLICY.clauses[0].text;
 const draft = { incident_date: '2026-11-20', location: 'kitchen', cause: 'burst pipe', description: 'floor', photos: 'yes' };
@@ -167,4 +168,32 @@ test('retry: a model that stops without submitting is reminded once; a refusal i
   const refused = [];
   await runClaim(makeModel(fakeClient([{ stop_reason: 'refusal', content: [] }], refused)), 'My pipe burst today');
   assert.equal(refused.length, 1);
+});
+
+test('spend guard: stops at the daily budget, counts parallel calls, and resets the next day', () => {
+  let time = 0;
+  const budget = makeBudget({ dailyUsd: 0.12, reserveUsd: 0.05, now: () => time });
+  assert.deepEqual([budget.start(), budget.start(), budget.start()], [true, true, false]);
+  budget.finish({ input: 25_000, output: 0 }); // 0.10 USD
+  budget.finish(undefined); // unknown usage is charged the reservation
+  assert.equal(budget.start(), false);
+  time = 86_400_000;
+  assert.equal(budget.start(), true);
+});
+
+test('burst limit: too many reports in one minute are refused, whatever the address', () => {
+  let time = 0;
+  const allow = makeLimiter({ perAddress: 100, perDay: 100, perMinute: 2, now: () => time });
+  assert.deepEqual(['a', 'b', 'c'].map(allow), [true, true, false]);
+  time = 60_000;
+  assert.equal(allow('c'), true);
+});
+
+test('HTTP: a spent budget answers 429 and the model is not called', async (t) => {
+  let calls = 0;
+  const app = makeApp(async () => { calls += 1; return { proposal: good, usage: { input: 1_000_000, output: 0 } }; }, makeLimiter(), makeMemory(), makeBudget({ dailyUsd: 1 }));
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const post = () => fetch(`http://127.0.0.1:${app.address().port}/api/claim`, { method: 'POST', body: JSON.stringify({ story: 'My pipe burst in the kitchen' }) });
+  assert.deepEqual([(await post()).status, (await post()).status, calls], [200, 429, 1]);
 });

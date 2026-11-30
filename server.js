@@ -4,12 +4,14 @@ import { pathToFileURL } from 'node:url';
 import { MODEL, makeModel } from './agent/model.js';
 import { MAX_STORY, POLICY, runClaim } from './agent/run.js';
 import { makeMemory } from './agent/memory.js';
+import { makeBudget } from './agent/budget.js';
 
 const page = readFileSync(new URL('./web/index.html', import.meta.url));
 const cases = JSON.parse(readFileSync(new URL('./data/cases.json', import.meta.url), 'utf8'));
 
 /** Spend guard: a per-address and a global daily cap, kept in memory. Also set a limit on the API key. */
-export function makeLimiter({ perAddress = 15, perDay = Number(process.env.DAILY_LIMIT) || 40, now = () => Date.now() } = {}) {
+export function makeLimiter({ perAddress = 15, perDay = Number(process.env.DAILY_LIMIT) || 40, perMinute = 6, now = () => Date.now() } = {}) {
+  let recent = [];
   let day = null;
   let total = 0;
   const seen = new Map();
@@ -17,7 +19,9 @@ export function makeLimiter({ perAddress = 15, perDay = Number(process.env.DAILY
     const today = Math.floor(now() / 86_400_000);
     if (today !== day) { day = today; total = 0; seen.clear(); }
     const mine = seen.get(address) ?? 0;
-    if (total >= perDay || mine >= perAddress) return false;
+    recent = recent.filter((at) => now() - at < 60_000);
+    if (total >= perDay || mine >= perAddress || recent.length >= perMinute) return false;
+    recent.push(now());
     seen.set(address, mine + 1);
     total += 1;
     return true;
@@ -46,7 +50,7 @@ async function readBody(req, max = 10_000) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function makeApp(model, allow = makeLimiter(), memory = makeMemory()) {
+export function makeApp(model, allow = makeLimiter(), memory = makeMemory(), budget = makeBudget()) {
   return createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/') return send(res, 200, page, 'text/html; charset=utf-8');
     if (req.method === 'GET' && req.url === '/api/demo') return send(res, 200, { policy: POLICY, examples: cases.map(({ id, story }) => ({ id, story })) });
@@ -68,8 +72,10 @@ export function makeApp(model, allow = makeLimiter(), memory = makeMemory()) {
     if (caseId && earlier === undefined) return send(res, 410, { error: 'this case expired, start again' });
     const full = earlier ? `${earlier}\nFollow-up from the customer: ${story.trim()}` : story.trim();
     if (full.length > MAX_STORY) return send(res, 400, { error: 'this case is too long, start again' });
-    if (!allow(address)) return send(res, 429, { error: 'demo limit reached, try again tomorrow' });
+    if (!allow(address)) return send(res, 429, { error: 'demo limit reached, wait a minute or try again tomorrow' });
+    if (!budget.start()) return send(res, 429, { error: 'the demo budget for today is used up, try again tomorrow' });
     const result = await runClaim(model, full);
+    budget.finish(result.usage);
     // Only an incomplete case is remembered.
     const next = result.action === 'need_info' ? memory.save(full, caseId) : null;
     return send(res, 200, { ...result, caseId: next });
