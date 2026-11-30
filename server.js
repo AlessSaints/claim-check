@@ -1,0 +1,74 @@
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { MODEL, makeModel } from './agent/model.js';
+import { MAX_STORY, POLICY, runClaim } from './agent/run.js';
+
+const page = readFileSync(new URL('./web/index.html', import.meta.url));
+const cases = JSON.parse(readFileSync(new URL('./data/cases.json', import.meta.url), 'utf8'));
+
+/** Spend guard: a per-address and a global daily cap, kept in memory. Also set a limit on the API key. */
+export function makeLimiter({ perAddress = 20, perDay = 200, now = () => Date.now() } = {}) {
+  let day = null;
+  let total = 0;
+  const seen = new Map();
+  return (address) => {
+    const today = Math.floor(now() / 86_400_000);
+    if (today !== day) { day = today; total = 0; seen.clear(); }
+    const mine = seen.get(address) ?? 0;
+    if (total >= perDay || mine >= perAddress) return false;
+    seen.set(address, mine + 1);
+    total += 1;
+    return true;
+  };
+}
+
+const SECURITY = {
+  'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+};
+
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  res.writeHead(status, { ...SECURITY, 'content-type': type, 'cache-control': 'no-store' });
+  res.end(Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+
+async function readBody(req, max = 10_000) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > max) throw new Error('too_large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export function makeApp(model, allow = makeLimiter()) {
+  return createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/') return send(res, 200, page, 'text/html; charset=utf-8');
+    if (req.method === 'GET' && req.url === '/api/demo') return send(res, 200, { policy: POLICY, examples: cases.map(({ id, story }) => ({ id, story })) });
+    if (req.method !== 'POST' || req.url !== '/api/claim') return send(res, 404, { error: 'not_found' });
+
+    let story;
+    try {
+      story = JSON.parse(await readBody(req))?.story;
+    } catch {
+      return send(res, 400, { error: 'bad_request' });
+    }
+    if (typeof story !== 'string' || story.trim().length < 10 || story.length > MAX_STORY) {
+      return send(res, 400, { error: `story must be 10 to ${MAX_STORY} characters` });
+    }
+    // Behind a proxy, the last x-forwarded-for entry is the one the proxy added.
+    const address = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim() || req.socket.remoteAddress;
+    if (!allow(address)) return send(res, 429, { error: 'demo limit reached, try again tomorrow' });
+    return send(res, 200, await runClaim(model, story.trim()));
+  });
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (!process.env.ANTHROPIC_API_KEY) console.warn('ANTHROPIC_API_KEY is not set: unless another SDK credential exists, every claim goes to a person.');
+  const port = Number(process.env.PORT) || 3000;
+  makeApp(makeModel()).listen(port, () => console.log(`Claim Check on :${port} using ${MODEL}`));
+}

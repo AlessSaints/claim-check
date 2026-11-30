@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claim Check</title>
+<style>
+ :root{--bg:#fff;--fg:#14171c;--muted:#59606b;--line:#d9dde3;--accent:#1f4fd8}
+ @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#eef0f4;--muted:#a4abb6;--line:#2b303a;--accent:#8ea8ff}}
+ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+ main{max-width:640px;margin:0 auto;padding:16px}
+ select,textarea,button{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0}
+ button{background:var(--accent);color:var(--bg);border:0;font-weight:600}
+ .card{border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
+ blockquote{margin:6px 0;padding-left:10px;border-left:3px solid var(--accent)}
+ small,summary{color:var(--muted)}
+</style>
+</head>
+<body><main>
+<h1>Claim Check</h1>
+<p>No verified citation, no answer. <small>Fictional policy and cases. It never decides coverage. Do not enter personal data.</small></p>
+<label for="ex">Example report</label><select id="ex"></select>
+<label for="story">What happened?</label><textarea id="story" rows="6" maxlength="2000"></textarea>
+<button id="go">Check my report</button>
+<div id="out" aria-live="polite"></div>
+<details><summary>Read the fictional policy</summary><div id="policy"></div></details>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
+const BADGE = { cite: '✓ VERIFIED CITATION', need_info: '… MORE DETAILS NEEDED', handoff: '→ HANDED TO A PERSON' };
+fetch('/api/demo').then((r) => r.json()).then(({ policy, examples }) => {
+  for (const e of examples) { const o = el('option', e.id); o.value = e.story; $('ex').append(o); }
+  $('story').value = examples[0].story;
+  for (const c of policy.clauses) $('policy').append(el('p', c.id + ' · ' + c.title + ': ' + c.text));
+});
+$('ex').onchange = () => { $('story').value = $('ex').value; $('out').replaceChildren(); };
+$('go').onclick = async () => {
+  $('go').disabled = true; $('out').replaceChildren(el('p', 'Checking…'));
+  try {
+    const res = await fetch('/api/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ story: $('story').value }) });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error);
+    const card = el('div', '', 'card');
+    card.append(el('strong', BADGE[r.action]), el('p', r.message));
+    for (const c of r.citations) { card.append(el('small', c.clause_id + ' · ' + c.title), el('blockquote', c.quote)); }
+    if (r.draft && r.action !== 'handoff') {
+      card.append(el('strong', 'Claim draft'));
+      for (const [k, v] of Object.entries(r.draft)) card.append(el('div', k.replace('_', ' ') + ': ' + (v ?? '(missing)')));
+    }
+    const d = el('details'); d.append(el('summary', 'Trace · ' + r.ms + ' ms'));
+    for (const s of r.trace) d.append(el('div', s.ms + ' ms · ' + s.name + ' · ' + s.detail));
+    card.append(d); $('out').replaceChildren(card);
+  } catch (e) { $('out').replaceChildren(el('p', 'Could not check this report: ' + e.message)); }
+  $('go').disabled = false;
+};
+</script>
+</body></html>

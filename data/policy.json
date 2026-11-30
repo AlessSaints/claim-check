@@ -1,0 +1,14 @@
+{
+  "id": "HOME-DEMO-1",
+  "title": "Harbourline Home Cover (fictional policy, demo only)",
+  "clauses": [
+    { "id": "C1", "title": "Escape of water", "text": "We cover damage caused by water escaping suddenly and unexpectedly from fixed pipes, tanks or plumbed-in appliances inside the insured home." },
+    { "id": "C2", "title": "Gradual damage", "text": "We do not cover damage that happens gradually, including seepage, rising damp, mould or wear and tear that has developed over more than 14 days." },
+    { "id": "C3", "title": "Flood and surface water", "text": "Damage caused by flood, groundwater or surface water entering from outside the building is not covered unless the optional flood extension appears on your schedule." },
+    { "id": "C4", "title": "Theft", "text": "We cover theft of contents only where there is evidence of forced and violent entry to or exit from the insured home." },
+    { "id": "C5", "title": "Reporting theft", "text": "Any theft or attempted theft must be reported to the police within 48 hours of discovery and a crime reference number must be provided with the claim." },
+    { "id": "C6", "title": "Unoccupied home", "text": "Cover for escape of water and theft is suspended while the home has been unoccupied for more than 60 consecutive days." },
+    { "id": "C7", "title": "How to report a claim", "text": "Tell us about a claim within 30 days of the incident, giving the date, the location in the home, what caused the damage, a description of the loss and photographs." },
+    { "id": "C8", "title": "Accidental glass breakage", "text": "We cover accidental breakage of fixed glass in windows and doors of the insured home." }
+  ]
+}
