@@ -19,6 +19,8 @@ export async function runClaim(model, story, policy = POLICY) {
     step('model', proposal ? `proposed "${proposal.action}" with ${proposal.citations?.length ?? 0} citation(s)` : 'no usable answer');
   } catch (error) {
     step('model', `call failed (${error?.status ?? error?.name ?? 'error'})`);
+    // Server log only: the API error text explains a bad request or a missing key. The report is never logged.
+    console.error('model call failed:', error?.status ?? '', String(error?.message ?? '').slice(0, 300));
   }
 
   const result = decide(policy, proposal);

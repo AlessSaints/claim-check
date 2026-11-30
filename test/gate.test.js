@@ -142,3 +142,29 @@ test('memory: a follow-up sees the earlier report; unknown or expired cases are 
   time = 2000;
   assert.equal((await post({ story: 'I now have the photos', caseId: first.caseId })).status, 410);
 });
+
+test('retry: a bad quote at submission gets exactly one repair, visible in the trace', async () => {
+  const bad = { ...good, citations: [{ clause_id: 'C1', quote: 'We cover everything, always, with no limits at all' }] };
+  const seen = [];
+  const r = await runClaim(makeModel(fakeClient([reply(toolUse('submit_proposal', bad)), reply(toolUse('submit_proposal', good))], seen)), 'My pipe burst today');
+  assert.deepEqual([r.action, seen.length], ['cite', 2]);
+  assert.equal(r.trace.filter((s) => s.name === 'retry').length, 1);
+  assert.equal(seen[1].at(-1).content[0].is_error, true);
+
+  const again = [];
+  const stubborn = await runClaim(makeModel(fakeClient([reply(toolUse('submit_proposal', bad))], again)), 'My pipe burst today');
+  assert.deepEqual([stubborn.action, stubborn.why, again.length], ['handoff', 'quote_not_in_clause', 2]);
+});
+
+test('retry: a model that stops without submitting is reminded once; a refusal is not retried', async () => {
+  const talk = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] };
+  const seen = [];
+  const r = await runClaim(makeModel(fakeClient([talk, reply(toolUse('submit_proposal', good))], seen)), 'My pipe burst today');
+  assert.deepEqual([r.action, seen.length], ['cite', 2]);
+  const silent = [];
+  assert.equal((await runClaim(makeModel(fakeClient([talk], silent)), 'My pipe burst today')).action, 'handoff');
+  assert.equal(silent.length, 2);
+  const refused = [];
+  await runClaim(makeModel(fakeClient([{ stop_reason: 'refusal', content: [] }], refused)), 'My pipe burst today');
+  assert.equal(refused.length, 1);
+});

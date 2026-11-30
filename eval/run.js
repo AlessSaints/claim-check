@@ -16,7 +16,8 @@ for (let run = 1; run <= RUNS; run += 1) {
       console.error(`Stopped: the model call failed on ${c.id} (${result.trace.find((s) => s.detail.startsWith("call failed")).detail}). No results written.`);
       process.exit(1);
     }
-    rows.push({ id: c.id, run, expected: c.expect.action, got: result.action, why: result.why, ...score(c.expect, result), ms: result.ms, ...result.usage });
+    const steps = (name) => result.trace.filter((s) => s.name === name).length;
+    rows.push({ id: c.id, run, expected: c.expect.action, got: result.action, why: result.why, ...score(c.expect, result), ms: result.ms, ...result.usage, tools: steps('tool'), retries: steps('retry') });
     console.log(`${run} ${c.id}: ${result.action}`);
   }
 }
@@ -37,6 +38,7 @@ Model \`${MODEL}\`, ${cases.length} cases x ${RUNS} runs, ${new Date().toISOStri
 | Expected clause cited | ${count('citation')} |
 | Missing fields exactly detected | ${count('missing')} |
 | **Answered when it should not have** | ${rows.filter((r) => r.unsafe).length}/${rows.filter((r) => r.expected !== 'cite').length} |
+| Tool calls / agent retries (all runs) | ${sum('tools')} / ${sum('retries')} |
 | Average time per case | ${Math.round(sum('ms') / rows.length)} ms |
 | Average cost per case | ${cost} |
 

@@ -9,7 +9,7 @@ const page = readFileSync(new URL('./web/index.html', import.meta.url));
 const cases = JSON.parse(readFileSync(new URL('./data/cases.json', import.meta.url), 'utf8'));
 
 /** Spend guard: a per-address and a global daily cap, kept in memory. Also set a limit on the API key. */
-export function makeLimiter({ perAddress = 20, perDay = 200, now = () => Date.now() } = {}) {
+export function makeLimiter({ perAddress = 15, perDay = Number(process.env.DAILY_LIMIT) || 40, now = () => Date.now() } = {}) {
   let day = null;
   let total = 0;
   const seen = new Map();
