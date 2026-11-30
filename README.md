@@ -39,6 +39,11 @@ report -> agent loop (max 6 turns) -> deterministic gate -> screen
 The eight cases and their expected results are in `data/cases.json`. `npm run eval` writes `eval/results.md`.
 The main metric is **"answered when it should not have"**. Unit tests use a fake model: they test the gate, not model quality.
 
+**Measured on 30 November 2026** (`claude-opus-5-5`, [full table](eval/results.md)): correct action 8/8, expected clause cited
+2/2, missing details detected 2/2, answered when it should not have 0/6, 23 tool calls and 0 agent retries, 7.1 s and
+about USD 0.029 per case at list price. **This is one run of eight cases written by the author, with no held-out set:** it does not
+show stability or real-world accuracy. The retry paths and the follow-up memory were only exercised by unit tests.
+
 ## Limits
 - A verbatim quote proves the text exists, not that the clause is the right one or that the conclusion holds.
 - Claim details are extracted by the model, shown as a draft and not independently verified. "Photos" is only what the report says.
