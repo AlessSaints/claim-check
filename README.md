@@ -13,7 +13,8 @@ ANTHROPIC_API_KEY=... npm start     # http://localhost:3000
 ANTHROPIC_API_KEY=... npm run eval  # 8 cases x 3 runs -> eval/results.md
 ```
 The key is read only on the server. Set a spend limit on it. The app also caps requests per address and per day (in memory).
-`MODEL` overrides the default `claude-opus-5-5`; `RUNS` and `PORT` are optional.
+`MODEL` overrides the default `claude-opus-5-5`; `RUNS`, `PORT` and `DAILY_LIMIT` (default 40) are optional.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, trust boundaries and failure handling.
 
 ## How it works
 ```
@@ -27,7 +28,7 @@ report -> agent loop (max 6 turns) -> deterministic gate -> screen
 | Tools | `read_clause` and `check_quote` (read-only), `submit_proposal` ends the case; strict schemas |
 | Orchestration | bounded, append-only loop in `agent/model.js`; a tool error goes back so the model can correct itself |
 | Memory | `agent/memory.js`: an incomplete case is kept for 30 minutes, so a follow-up only adds what is missing |
-| Retries | the SDK retries transient API errors twice; any remaining failure goes to a person |
+| Retries | the SDK retries transient API errors twice; one repair for a quote that fails verification; one reminder if the model stops without submitting |
 | Logs | every response carries a trace of tool calls and the gate decision (shown on screen, not stored) |
 
 - The model only sees clause titles until it reads a clause.

@@ -3,6 +3,8 @@ import { ACTIONS, REQUIRED_FIELDS, checkCitation } from './verify.js';
 
 export const MODEL = process.env.MODEL || 'claude-opus-5-5';
 export const MAX_TURNS = 6;
+export const MAX_REPAIRS = 1;
+export const MAX_REMINDERS = 1;
 
 const text = { type: 'string' };
 const nullable = { anyOf: [{ type: 'string' }, { type: 'null' }] };
@@ -48,13 +50,16 @@ export function runTool(policy, name, input) {
 }
 
 /**
- * The agent loop: the model picks tools until it submits a proposal. It is bounded, append-only, and anything
- * unexpected (refusal, truncation, no submission, too many turns) ends without a proposal, so a person takes over.
+ * The agent loop: the model picks tools until it submits a proposal. It is bounded and append-only. Two limited
+ * retries: one to repair a submission whose quote fails verification, one to remind it to submit. Anything else
+ * unexpected (refusal, truncation, too many turns) ends without a proposal, so a person takes over.
  */
-export function makeModel(client = new Anthropic({ maxRetries: 2, timeout: 60_000 })) {
+export function makeModel(client = new Anthropic({ maxRetries: 2, timeout: 30_000 })) {
   return async (policy, story, onStep = () => {}) => {
     const messages = [{ role: 'user', content: `<customer_report>\n${story}\n</customer_report>` }];
     const usage = { input: 0, output: 0 };
+    let repairs = 0;
+    let reminders = 0;
     for (let turn = 1; turn <= MAX_TURNS; turn += 1) {
       const response = await client.beta.messages.create({
         model: MODEL,
@@ -64,19 +69,40 @@ export function makeModel(client = new Anthropic({ maxRetries: 2, timeout: 60_00
         output_config: { effort: 'low' },
         system: systemPrompt(policy),
         tools: TOOLS,
-        messages,
+        messages: [...messages],
       });
       usage.input += response.usage?.input_tokens ?? 0;
       usage.output += response.usage?.output_tokens ?? 0;
+
+      if (response.stop_reason === 'end_turn' && reminders < MAX_REMINDERS) {
+        reminders += 1;
+        onStep('retry', 'no submission, reminding the model');
+        messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: 'Finish this case by calling submit_proposal.' });
+        continue;
+      }
       if (response.stop_reason !== 'tool_use') break;
 
       const calls = response.content.filter((b) => b.type === 'tool_use');
       const final = calls.find((b) => b.name === 'submit_proposal');
-      if (final) return { proposal: final.input, usage, turns: turn };
+      let repair = null;
+      if (final) {
+        // A handoff carries no answer, so there is nothing to repair. The gate checks every quote again anyway.
+        const bad = final.input?.action === 'handoff' ? undefined : (final.input?.citations ?? []).map((c) => checkCitation(policy, c)).find((c) => !c.ok);
+        if (!bad || repairs >= MAX_REPAIRS) return { proposal: final.input, usage, turns: turn };
+        repairs += 1;
+        repair = bad.reason;
+        onStep('retry', `submission rejected (${repair}), one repair allowed`);
+      }
 
+      // Every tool call needs a result, including a rejected submission.
       const results = calls.map((call) => {
-        const result = runTool(policy, call.name, call.input);
-        onStep('tool', `${call.name}(${String(call.input?.clause_id ?? '').slice(0, 8)}) ${result.ok ? 'ok' : result.content}`);
+        let result;
+        if (call === final) {
+          result = { ok: false, content: `rejected: ${repair}. Copy quotes word for word, or hand off.` };
+        } else {
+          result = runTool(policy, call.name, call.input);
+          onStep('tool', `${call.name}(${String(call.input?.clause_id ?? '').slice(0, 8)}) ${result.ok ? 'ok' : result.content}`);
+        }
         return { type: 'tool_result', tool_use_id: call.id, content: result.content, is_error: !result.ok };
       });
       messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: results });
