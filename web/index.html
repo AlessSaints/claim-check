@@ -26,6 +26,7 @@
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+let caseId = null;
 const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
 const BADGE = { cite: '✓ VERIFIED CITATION', need_info: '… MORE DETAILS NEEDED', handoff: '→ HANDED TO A PERSON' };
 fetch('/api/demo').then((r) => r.json()).then(({ policy, examples }) => {
@@ -33,13 +34,15 @@ fetch('/api/demo').then((r) => r.json()).then(({ policy, examples }) => {
   $('story').value = examples[0].story;
   for (const c of policy.clauses) $('policy').append(el('p', c.id + ' · ' + c.title + ': ' + c.text));
 });
-$('ex').onchange = () => { $('story').value = $('ex').value; $('out').replaceChildren(); };
+$('ex').onchange = () => { caseId = null; $('story').value = $('ex').value; $('out').replaceChildren(); };
 $('go').onclick = async () => {
   $('go').disabled = true; $('out').replaceChildren(el('p', 'Checking…'));
   try {
-    const res = await fetch('/api/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ story: $('story').value }) });
+    const res = await fetch('/api/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ story: $('story').value, caseId }) });
     const r = await res.json();
-    if (!res.ok) throw new Error(r.error);
+    if (!res.ok) { caseId = null; throw new Error(r.error); }
+    caseId = r.caseId;
+    if (caseId) { $('story').value = ''; $('story').placeholder = 'Add only the missing details. We remember what you already told us.'; }
     const card = el('div', '', 'card');
     card.append(el('strong', BADGE[r.action]), el('p', r.message));
     for (const c of r.citations) { card.append(el('small', c.clause_id + ' · ' + c.title), el('blockquote', c.quote)); }
